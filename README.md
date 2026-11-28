@@ -1,25 +1,48 @@
-# 🎈 Blank app template
+# 덩덕쿵덕! 나만의 장단 연구소
 
-A simple Streamlit app template for you to modify!
+초등학교 5학년 학생이 세마치장단을 듣고, 9개의 작은 박으로 나만의 장단을 만든 뒤 비교·수정하는 Streamlit 웹앱입니다. 활동은 다섯 단계로 구성되어 있고, 장단·답변·자기 평가 상태는 현재 브라우저 세션에만 유지됩니다.
 
-[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://blank-app-template.streamlit.app/)
+## 로컬에서 실행하기
 
-### How to run it on your own machine
+Python 3.10 이상을 준비한 뒤 프로젝트 폴더에서 실행합니다.
 
-Prerequisite: install `uv` if you don't already have it.
-
+```bash
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+python -m pip install -r requirements.txt
+streamlit run app.py
 ```
-$ curl -LsSf https://astral.sh/uv/install.sh | sh
+
+기존 프로젝트 실행 진입점인 `streamlit_app.py`도 `app.py`를 호출합니다. `uv`를 사용하는 경우:
+
+```bash
+uv sync
+uv run streamlit run app.py
 ```
 
-1. Sync the dependencies
+## Streamlit Community Cloud 배포
 
-   ```
-   $ uv sync
-   ```
+1. 저장소에 `app.py`와 `requirements.txt`를 포함해 GitHub에 올립니다.
+2. [share.streamlit.io](https://share.streamlit.io/)에 로그인하고 **Create app**을 선택합니다.
+3. 저장소·브랜치·메인 파일 경로 `app.py`를 선택해 배포합니다.
+4. 배포 후 모바일·태블릿 브라우저에서도 재생 버튼을 눌러 소리와 칸 강조를 확인합니다.
 
-2. Run the app
+로그인, 마이크, 데이터베이스, 외부 AI API는 사용하지 않습니다. 오디오는 NumPy가 생성한 WAV를 브라우저에서 재생하며, 실제 장구 녹음이 아닙니다. 브라우저의 오디오 재생 제한에 따라 사용자 재생 버튼을 직접 눌러야 소리가 시작됩니다.
 
-   ```
-   $ uv run streamlit run streamlit_app.py
-   ```
+## 기능 및 검증 체크리스트
+
+| 확인 항목 | 기대 결과 | 실제 시험 결과 |
+|---|---|---|
+| 9칸 기본 장단 | `덩 · · / 덩 · 덕 / 쿵 덕 ·`의 3박 구조 표시 | 단위 테스트에서 기본 패턴의 9칸과 각 큰 박 구성을 확인 |
+| 빠르기 | 60~120 BPM, 작은 박 간격 `60 ÷ BPM ÷ 3` | 단위 테스트에서 90 BPM 계산 및 범위 밖 입력 예외 확인 |
+| 연습용 소리 | 덩·쿵·덕의 WAV 데이터가 서로 다르고 쉼표는 무음 | 단위 테스트에서 WAV 헤더·형식·서로 다른 소리 데이터 확인 |
+| 편집·되돌리기 | 선택 칸 변경, 첫 칸 덩 고정, 되돌리기·다시 실행 | 브라우저 상호작용 시험은 아래 상태에 별도 기록 |
+| 동기화·비교 재생 | 현재 칸 강조, 비교 시 기본 두 번 → 1초 → 창작 두 번 | 브라우저별 실제 오디오·시각 동기화는 아래 상태에 별도 기록 |
+| 세션 유지·응답 검증 | 이동 후 창작 내용 유지, 네 성찰 답변과 바꾼 이유 없이는 완료 불가 | 브라우저 상호작용 시험은 아래 상태에 별도 기록 |
+
+### 시험 범위와 제한
+
+- 자동 단위 테스트: `python -m unittest discover -s tests -v`
+- 실제 브라우저, 태블릿, Streamlit Community Cloud에서의 클릭·오디오 재생은 이 코드 검증 범위에 포함되지 않습니다. 따라서 그 환경의 재생 동기화와 배포 동작은 검증 완료로 표시하지 않습니다.
+- 자동 단위 테스트 실행 결과: 4개 테스트 통과. 브라우저 클릭 흐름·오디오 재생 및 강조 동기화는 실행하지 않아 미검증입니다.
+
