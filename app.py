@@ -4,6 +4,7 @@ import base64
 import html
 import io
 import json
+import uuid
 import wave
 from typing import Any
 
@@ -47,29 +48,41 @@ def small_beat_interval(bpm: int | float) -> float:
 
 
 def make_practice_wav(symbol: str, sample_rate: int = 22050) -> bytes:
-    """Synthesize a short practice timbre; these are not recordings of janggu."""
+    """Synthesize a janggu-inspired practice timbre, not a recording."""
     if symbol not in SYMBOLS:
         raise ValueError(f"알 수 없는 소리 기호: {symbol}")
-    duration = 0.30 if symbol != "덕" else 0.16
+    duration = 0.68
     time = np.arange(int(sample_rate * duration), dtype=np.float64) / sample_rate
 
-    def bass() -> np.ndarray:
-        return 0.78 * np.sin(2 * np.pi * 135 * time) * np.exp(-time * 13)
+    if symbol == "·":
+        samples = np.zeros_like(time)
+    else:
+        rng = np.random.default_rng({"덩": 1, "쿵": 2, "덕": 3}[symbol])
+        noise = rng.normal(0, 1, len(time))
+        low_noise = np.empty_like(noise)
+        low_noise[0] = noise[0]
+        for index in range(1, len(noise)):
+            low_noise[index] = 0.88 * low_noise[index - 1] + 0.12 * noise[index]
+        impact = noise * np.exp(-time * 150) + 0.35 * low_noise * np.exp(-time * 55)
 
-    def sharp() -> np.ndarray:
-        return (
-            0.72
-            * (np.sin(2 * np.pi * 920 * time) + 0.28 * np.sin(2 * np.pi * 1450 * time))
-            * np.exp(-time * 31)
-        )
+        def membrane(modes: tuple[tuple[float, float, float], ...]) -> np.ndarray:
+            result = np.zeros_like(time)
+            for frequency, amplitude, decay in modes:
+                bend = 0.025 * (1 - np.exp(-time * 35))
+                result += amplitude * np.sin(2 * np.pi * frequency * time * (1 + bend)) * np.exp(-time / decay)
+            return result
 
-    samples = {
-        "쿵": bass(),
-        "덕": sharp(),
-        "덩": (bass() + sharp()) * 0.55,
-        "·": np.zeros_like(time),
-    }[symbol]
-    samples = np.clip(samples, -1, 1)
+        bass = membrane(((96, 0.42, 0.26), (151, 0.24, 0.19), (218, 0.13, 0.14), (287, 0.07, 0.10)))
+        slap = membrane(((420, 0.30, 0.075), (690, 0.22, 0.052), (980, 0.13, 0.036), (1380, 0.06, 0.022)))
+        if symbol == "쿵":
+            samples = bass + 0.12 * impact + 0.08 * low_noise * np.exp(-time * 24)
+        elif symbol == "덕":
+            samples = slap + 0.46 * impact
+        else:
+            samples = 0.76 * bass + 0.66 * slap + 0.34 * impact
+        peak = np.max(np.abs(samples))
+        if peak:
+            samples = np.tanh(samples * 1.25) * (0.82 / np.max(np.abs(np.tanh(samples * 1.25))))
     pcm = (samples * 32767).astype("<i2")
     output = io.BytesIO()
     with wave.open(output, "wb") as wav:
@@ -165,6 +178,8 @@ def playback_component(
         "mode": mode,
         "label": label,
         "samples": encoded_samples(),
+        "preview_symbol": st.session_state.get("preview_symbol"),
+        "preview_token": st.session_state.get("preview_token"),
     }
     data = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
     page = r"""
@@ -178,9 +193,22 @@ def playback_component(
 .controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 button{font-size:15px;font-weight:700;padding:10px 13px;border:0;border-radius:9px;background:#963f32;color:white;cursor:pointer}
 button.alt{background:#287a70}button.stop{background:#62574a}
-.note{margin:9px 0 0;font-size:13px;color:#62574a;min-height:18px}
+.note{margin:9px 0 0;font-size:13px;color:#62574a;min-height:18px}.instrument{margin:0 auto 10px;max-width:390px}
+.instrument svg{display:block;width:100%;height:auto}.skin{fill:#e2c89b;stroke:#714a2c;stroke-width:4}
+.body{fill:#a76a3b;stroke:#714a2c;stroke-width:3}.rope{stroke:#d9bd8e;stroke-width:2}
+.gung-skin.active,.chae-skin.active{fill:#f4c851;stroke:#963f32;stroke-width:6}
+.head-labels{display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin:0 12%}
 @media(max-width:520px){.wrap{padding:8px}.grid{gap:3px}.cell{min-height:44px;font-size:17px}.controls{gap:6px}button{font-size:13px;padding:9px}}
-</style><div class="wrap"><div class="head" id="heading"></div><div class="grid" id="grid"></div><div class="controls" id="controls"></div><div class="note" id="status">재생 버튼을 눌러 장단을 들어 보세요.</div></div>
+@media(prefers-reduced-motion:reduce){.cell.active{transform:none}}
+</style><div class="wrap"><div class="head" id="heading"></div><div id="instrument" class="instrument" hidden>
+<svg viewBox="0 0 220 84" role="img" aria-label="왼쪽 궁편과 오른쪽 채편으로 이루어진 장구">
+<path class="body" d="M43 18 C72 18 82 34 110 34 C138 34 148 18 177 18 L177 66 C148 66 138 50 110 50 C82 50 72 66 43 66 Z"/>
+<path class="rope" d="M55 22L55 62M74 24L74 60M93 33L93 51M127 33L127 51M146 24L146 60M165 22L165 62"/>
+<ellipse class="skin gung-skin" cx="43" cy="42" rx="17" ry="27"/>
+<ellipse class="skin chae-skin" cx="177" cy="42" rx="14" ry="25"/>
+<path d="M22 9L46 29M198 9L177 28" stroke="#714a2c" stroke-width="5" stroke-linecap="round"/>
+</svg><div class="head-labels"><span>궁편 · 왼쪽</span><span>채편 · 오른쪽</span></div></div>
+<div class="grid" id="grid"></div><div class="controls" id="controls"></div><div class="note" id="status">재생 버튼을 눌러 장단을 들어 보세요.</div></div>
 <script>
 const p=__PAYLOAD__;
 const grid=document.getElementById("grid"), controls=document.getElementById("controls");
@@ -188,39 +216,49 @@ document.getElementById("heading").textContent=p.label+" · "+p.bpm+" BPM";
 const cells=[];
 for(let i=0;i<9;i++){const c=document.createElement("div");c.className="cell";c.innerHTML="<span></span><small>"+(i+1)+"</small>";c.querySelector("span").textContent=p.pattern[i];grid.appendChild(c);cells.push(c)}
 const status=document.getElementById("status");
-let context=null,buffers={},playing=false,raf=0,timer=0,activeStart=0,interval=60/p.bpm/3,normalInterval=60/p.bpm/3,isComparisonRun=false,activePattern=p.pattern,whichForDisplay="main",runId=0;
+const instrument=document.getElementById("instrument"),gung=document.querySelector(".gung-skin"),chae=document.querySelector(".chae-skin");
+if(p.mode==="singleSound")instrument.hidden=false;
+let context=null,buffers={},playing=false,raf=0,timer=0,activeStart=0,interval=60/p.bpm/3,sequence=[],nextAt=0,queued=0,forever=false,runId=0,sources=[];
 function button(text,fn,cls=""){const b=document.createElement("button");b.textContent=text;if(cls)b.className=cls;b.onclick=fn;controls.appendChild(b)}
 function b64bytes(s){const raw=atob(s),a=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)a[i]=raw.charCodeAt(i);return a.buffer}
 async function loadAudio(){if(!context)context=new(window.AudioContext||window.webkitAudioContext)();await context.resume();for(const k of ["덩","쿵","덕"]){if(!buffers[k])buffers[k]=await context.decodeAudioData(b64bytes(p.samples[k]))}}
-function stop(){runId++;playing=false;isComparisonRun=false;clearInterval(timer);cancelAnimationFrame(raf);if(context){context.close();context=null}buffers={};cells.forEach(c=>c.classList.remove("active"));status.textContent="재생을 멈췄어요."}
-function highlight(){if(!playing||!context)return;const beat=Math.floor((context.currentTime-activeStart)/interval);let position=beat%9;if(isComparisonRun&&p.second){const segment=19;if(beat%segment>=18){cells.forEach(c=>c.classList.remove("active"));raf=requestAnimationFrame(highlight);return}if(beat%segment>=9){activePattern=p.second;position=(beat%segment)-9}else{activePattern=p.pattern;position=beat%segment}}
-else if(whichForDisplay==="second"){activePattern=p.second}
-if(cells[0].querySelector("span").textContent!==activePattern[0])cells[0].querySelector("span").textContent=activePattern[0];
-for(let i=1;i<9;i++)cells[i].querySelector("span").textContent=activePattern[i];
-cells.forEach((c,i)=>c.classList.toggle("active",i===position));raf=requestAnimationFrame(highlight)}
-function start(which="main",repeat=1,forever=false,comparison=false,slow=false){
-stop();const thisRun=runId;whichForDisplay=which;isComparisonRun=comparison;activePattern=which==="second"?p.second:(which.startsWith("symbol:")?[which.slice(7),..."········".split("")]:p.pattern);if(which.startsWith("symbol:"))cells[0].querySelector("span").textContent=which.slice(7);interval=slow?normalInterval*1.35:normalInterval;loadAudio().then(()=>{if(thisRun!==runId)return;playing=true;activeStart=context.currentTime+0.07;let n=0,nextAt=activeStart;
-const scheduleSet=(arr)=>{for(let i=0;i<9;i++){const symbol=arr[i],when=nextAt+i*interval;if(symbol!=="·"){const source=context.createBufferSource();source.buffer=buffers[symbol];const gain=context.createGain();gain.gain.value=0.65;source.connect(gain);gain.connect(context.destination);source.start(when)}}nextAt+=9*interval};
-const tick=()=>{const horizon=context.currentTime+0.12;if(comparison){while(nextAt<horizon){scheduleSet(p.pattern);scheduleSet(p.pattern);nextAt+=1; scheduleSet(p.second);scheduleSet(p.second);comparison=false;}}else{while(nextAt<horizon&&(forever||n<repeat)){const selected=which.startsWith("symbol:")?[which.slice(7),..."········".split("")]:null;scheduleSet(which==="second"?p.second:(selected||p.pattern));n++}if(!forever&&n>=repeat&&context.currentTime>nextAt+0.03){stop();status.textContent="연주가 끝났어요. 다시 들어 볼까요?";return}}};
-if(comparison){nextAt=activeStart;let phase=0;const compareTick=()=>{const horizon=context.currentTime+0.12;while(nextAt<horizon&&phase<5){if(phase<2){scheduleSet(p.pattern)}else if(phase===2){nextAt+=1}else{scheduleSet(p.second)}phase++}if(phase>=5&&context.currentTime>nextAt+0.1){stop();status.textContent="두 장단을 모두 들었어요.";return}timer=setTimeout(compareTick,25)};compareTick()}
-else {tick();timer=setInterval(tick,25)}
-raf=requestAnimationFrame(highlight);status.textContent=forever?"계속 반복하고 있어요.":comparison?"기본 두 번 → 1초 기다림 → 내가 만든 장단 두 번":(repeat===1?"재생 중이에요.":repeat+"번 반복 재생 중이에요.");}).catch(()=>{if(thisRun===runId)status.textContent="소리를 시작할 수 없어요. 재생 버튼을 다시 눌러 주세요."})
-}
+function stop(){runId++;playing=false;clearTimeout(timer);cancelAnimationFrame(raf);if(context){for(const source of sources)if(source.startAt>context.currentTime)source.stop(context.currentTime)}sources=[];cells.forEach(c=>c.classList.remove("active"));gung.classList.remove("active");chae.classList.remove("active");status.textContent="재생을 멈췄어요."}
+function displayPattern(pattern,position){for(let i=0;i<9;i++)cells[i].querySelector("span").textContent=pattern[i];cells.forEach((c,i)=>c.classList.toggle("active",i===position))}
+function highlight(){if(!playing||!context)return;const beat=Math.floor((context.currentTime-activeStart)/interval);if(beat<0){raf=requestAnimationFrame(highlight);return}
+const segment=Math.floor(beat/9);if(!forever&&segment>=sequence.length){cells.forEach(c=>c.classList.remove("active"));raf=requestAnimationFrame(highlight);return}
+displayPattern(sequence[forever?segment%sequence.length:segment],beat%9);raf=requestAnimationFrame(highlight)}
+function start(patterns,repeat=1,loop=false,label="재생 중이에요."){stop();const thisRun=runId;sequence=[];for(let i=0;i<repeat;i++)sequence.push(...patterns);forever=loop;
+loadAudio().then(()=>{if(thisRun!==runId)return;playing=true;activeStart=context.currentTime+0.08;nextAt=activeStart;queued=0;interval=60/p.bpm/3;
+const scheduleSet=pattern=>{for(let i=0;i<9;i++){const symbol=pattern[i],when=nextAt+i*interval;if(symbol==="·")continue;const source=context.createBufferSource();source.buffer=buffers[symbol];source.startAt=when;source.onended=()=>{sources=sources.filter(item=>item!==source)};sources.push(source);const gain=context.createGain();gain.gain.value=0.58;source.connect(gain);gain.connect(context.destination);source.start(when)}
+nextAt+=9*interval;queued++};
+const tick=()=>{const horizon=context.currentTime+0.12;while(nextAt<horizon&&(forever||queued<sequence.length))scheduleSet(sequence[forever?queued%sequence.length:queued]);
+if(!forever&&queued>=sequence.length&&context.currentTime>nextAt+0.68){stop();status.textContent="연주가 끝났어요. 다시 들어 볼까요?";return}timer=setTimeout(tick,20)};
+tick();raf=requestAnimationFrame(highlight);status.textContent=label}).catch(()=>{if(thisRun===runId)status.textContent="소리를 시작할 수 없어요. 재생 버튼을 다시 눌러 주세요."})}
+function playSymbol(symbol){stop();const thisRun=runId;loadAudio().then(()=>{if(thisRun!==runId)return;
+gung.classList.toggle("active",symbol==="덩"||symbol==="쿵");chae.classList.toggle("active",symbol==="덩"||symbol==="덕");
+if(symbol==="·"){status.textContent="쉼표예요. 새 타격 없이 소리의 잔향만 들어 보세요.";setTimeout(()=>{if(thisRun===runId){gung.classList.remove("active");chae.classList.remove("active")}},350);return}
+const source=context.createBufferSource();source.buffer=buffers[symbol];source.startAt=context.currentTime+0.015;sources.push(source);const gain=context.createGain();gain.gain.value=0.72;source.connect(gain);gain.connect(context.destination);source.onended=()=>{sources=sources.filter(item=>item!==source);if(thisRun===runId){playing=false;gung.classList.remove("active");chae.classList.remove("active")}};
+source.start(context.currentTime+0.015);playing=true;activeStart=context.currentTime+0.015;status.textContent=symbol+" 소리를 재생하고 있어요."}).catch(()=>{if(thisRun===runId)status.textContent="소리를 시작할 수 없어요. 버튼을 다시 눌러 주세요."})}
 if(p.mode==="compare"){
-button("기본 장단 듣기",()=>start("main",1,false,false));
-button("내 장단 듣기",()=>start("second",1,false,false),"alt");
-button("두 장단 이어 듣기",()=>start("main",1,false,true));
-button("반복 듣기",()=>start("main",3,false,false),"alt");
+button("기본 장단 듣기",()=>start([p.pattern]),"alt");
+button("내 장단 듣기",()=>start([p.second]),"alt");
+button("두 장단 이어 듣기",()=>start([p.pattern,p.pattern,p.second,p.second],1,false,"기본 두 번 → 내 장단 두 번"),"alt");
+button("반복 듣기 (3번)",()=>start([p.pattern],3,false,"기본 장단을 3번 반복해요."),"alt");
+button("계속 반복 듣기",()=>start([p.pattern],1,true,"계속 반복하고 있어요."),"alt");
+button("재생 정지",stop,"stop");
 }else if(p.mode==="singleSound"){
-for(const symbol of ["덩","쿵","덕","·"])button(symbol+" 소리 듣기",()=>start("symbol:"+symbol,1),"alt");
+for(const symbol of ["덩","쿵","덕","·"])button(symbol+" 소리 듣기",()=>playSymbol(symbol),"alt");
+button("기본 장단 듣기",()=>start([p.pattern]),"alt");
+button("반복 듣기 (3번)",()=>start([p.pattern],3,false,"3번 반복하고 있어요."),"alt");
+button("계속 반복 듣기",()=>start([p.pattern],1,true,"계속 반복하고 있어요."),"alt");
 button("재생 정지",stop,"stop");
 }else{
-button(p.label==="내 장단"?"내가 만든 장단 듣기":(p.label==="최종 장단"?"최종 장단 듣기":"기본 장단 듣기"),()=>start("main",1),"alt");
-button("반복 듣기 (3번)",()=>start("main",3,false),"alt");
-button("계속 반복 듣기",()=>start("main",1,true),"alt");
-if(p.mode==="slow")button("느리게 듣기",()=>start("main",1,false,false,true),"alt");
+button(p.label==="내 장단"?"내가 만든 장단 듣기":(p.label==="최종 장단"?"최종 장단 듣기":"기본 장단 듣기"),()=>start([p.pattern]),"alt");
+button("반복 듣기 (3번)",()=>start([p.pattern],3,false,"3번 반복하고 있어요."),"alt");
+button("계속 반복 듣기",()=>start([p.pattern],1,true,"계속 반복하고 있어요."),"alt");
 button("재생 정지",stop,"stop");
 }
+if(p.preview_token&&sessionStorage.getItem("jangguPreviewToken")!==p.preview_token){sessionStorage.setItem("jangguPreviewToken",p.preview_token);playSymbol(p.preview_symbol)}
 </script></html>
 """
     page = page.replace("__PAYLOAD__", data)
@@ -314,7 +352,7 @@ def render_sound_exploration() -> None:
                 unsafe_allow_html=True,
             )
     st.markdown("### 소리 버튼을 눌러 들어 보기")
-    playback_component(["덩"] + ["·"] * 8, bpm=st.session_state.bpm, mode="singleSound", label="소리 탐색")
+    playback_component(BASE_PATTERN, bpm=st.session_state.bpm, mode="singleSound", label="소리 탐색")
     speed_controls()
 
 
@@ -326,6 +364,9 @@ def add_edit(symbol: str) -> None:
     if selected == 0:
         st.session_state.edit_message = "첫 번째 칸은 덩으로 시작해요!"
         return
+    if symbol != "·":
+        st.session_state.preview_symbol = symbol
+        st.session_state.preview_token = uuid.uuid4().hex
     before = st.session_state.student_pattern.copy()
     if before[selected] == symbol:
         st.session_state.edit_message = "이 칸은 이미 그 소리예요. 다른 소리를 골라 볼까요?"
@@ -446,6 +487,7 @@ def render_final() -> None:
         unsafe_allow_html=True,
     )
     playback_component(st.session_state.student_pattern, bpm=st.session_state.bpm, label="최종 장단")
+    speed_controls()
     st.markdown(
         "**여러분이 만든 장단을 입으로 읽고 양손으로 무릎을 치며 두 번 연속 표현해 보세요. "
         "친구들에게 어떤 느낌을 표현하고 싶었는지 소개해 보세요.**"

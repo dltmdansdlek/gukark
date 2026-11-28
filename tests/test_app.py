@@ -39,6 +39,17 @@ class AppLogicTests(unittest.TestCase):
         self.assertNotEqual(generated["·"], generated["쿵"])
         self.assertEqual(len({generated[s] for s in ("덩", "쿵", "덕")}), 3)
 
+    def test_synthetic_hits_have_a_transient_and_a_resonant_tail(self):
+        for symbol in ("덩", "쿵", "덕"):
+            content = make_practice_wav(symbol)
+            with wave.open(io.BytesIO(content), "rb") as wav:
+                samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype(float)
+                rate = wav.getframerate()
+            transient = samples[: int(rate * 0.015)]
+            resonance = samples[int(rate * 0.06) : int(rate * 0.12)]
+            self.assertGreater(np.sqrt(np.mean(transient**2)), np.sqrt(np.mean(resonance**2)))
+            self.assertGreater(np.sqrt(np.mean(resonance**2)), 1)
+
     def test_changed_positions_are_zero_based(self):
         made = BASE_PATTERN.copy()
         made[4] = "쿵"
